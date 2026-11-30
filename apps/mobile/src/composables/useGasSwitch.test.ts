@@ -35,7 +35,7 @@ describe('useGasSwitch', () => {
       { event: 'N₂O/O₂ ON', details: { Route: 'Inhalation' } },
       {
         event: 'N₂O/O₂ OFF · O₂ 100% ON',
-        details: { 'N₂O': 'Discontinued', 'O₂': '100% via nasal cannula' },
+        details: { 'N₂O': 'Discontinued', 'O₂': '100% via nasal hood' },
       },
     ]);
   });

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 
+import { dispositionLine } from './clinicalNoteText';
 import { patientIntro, useClinicalNote } from './useClinicalNote';
 import { useFormularyStore } from '@/stores/formulary';
 import { useIVStore } from '@/stores/iv';
@@ -247,8 +248,16 @@ describe('the sentence about leaving is written from the Release stamp alone (ow
   });
 
   const narrative = () => useClinicalNote().value.narrative.join(' ');
+  /** A sedative was given: a sedation visit, whose closing button reads "Release Patient". */
+  const sedate = () =>
+    useEventLogStore().append('Preoperative Oral Dose', {
+      Drug: 'Triazolam',
+      Dose: '0.25 mg',
+      Route: 'PO swallowed',
+    });
 
   it('says nothing about leaving while only a companion is on file', () => {
+    sedate();
     const recovery = useRecoveryStore();
     recovery.companionName = 'Pat';
     recovery.companionRelation = 'Spouse';
@@ -257,6 +266,7 @@ describe('the sentence about leaving is written from the Release stamp alone (ow
   });
 
   it('names the time and the companion once Release Patient is stamped', () => {
+    sedate();
     const recovery = useRecoveryStore();
     recovery.companionName = 'Pat';
     recovery.companionRelation = 'Spouse';
@@ -269,11 +279,100 @@ describe('the sentence about leaving is written from the Release stamp alone (ow
   });
 
   it('names the time alone when no companion is on file', () => {
+    sedate();
     const recovery = useRecoveryStore();
     recovery.stampReleased();
 
     expect(narrative()).toMatch(/Patient was released at \d{2}:\d{2} [AP]M\./);
     expect(narrative()).not.toContain('accompanied');
+  });
+});
+
+/**
+ * Most cases are two visits, and the first is filed to the chart on its own
+ * day. Its note used to open "for <procedure> under moderate IV sedation" and
+ * close "Patient was released", under a status line that read "sedation
+ * deferred" (found Nov 2026; wording approved by the owner).
+ */
+describe('an assessment-only visit reads as one (owner, Nov 2026)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setActivePinia(createPinia());
+  });
+
+  const note = () => useClinicalNote().value;
+  const narrative = () => note().narrative.join(' ');
+  const row = (label: string): string | undefined =>
+    note()
+      .sections.flatMap((section) => section.rows)
+      .find(([l]) => l === label)?.[1];
+
+  function assess(procedure = 'Extraction #30'): void {
+    const patient = usePatientStore();
+    patient.name = 'Jane Doe';
+    patient.mrn = '4471';
+    patient.procedure = procedure;
+    patient.provider = 'Dr. Example';
+  }
+
+  it('opens with the assessment and the procedure that is planned', () => {
+    assess();
+    const practice = useFormularyStore().practiceName;
+    expect(note().disposition.kind).toBe('assessment');
+    expect(note().narrative[0]).toMatch(
+      new RegExp(
+        `^Jane Doe \\(MRN 4471\\) presented to ${practice} on [A-Z][a-z]+ \\d{1,2}, \\d{4} for a pre-sedation assessment\\. Planned procedure: Extraction #30\\. Attending provider: Dr\\. Example\\.$`,
+      ),
+    );
+    expect(narrative()).not.toMatch(/under moderate IV sedation/);
+  });
+
+  it('names no planned procedure when the box was left blank', () => {
+    assess('');
+    expect(note().narrative[0]).toMatch(
+      /for a pre-sedation assessment\. Attending provider: Dr\. Example\.$/,
+    );
+    expect(narrative()).not.toMatch(/Planned procedure|a planned dental procedure/);
+  });
+
+  it('closes with the assessment completed, and releases nobody', () => {
+    assess();
+    const recovery = useRecoveryStore();
+    // The caregiver from the assessment is already on file as the companion.
+    recovery.companionName = 'Pat';
+    recovery.companionRelation = 'Spouse';
+    recovery.stampReleased();
+
+    expect(narrative()).toMatch(/Assessment completed at \d{2}:\d{2} [AP]M\.$/);
+    expect(narrative()).not.toMatch(/released|discharged|accompanied/);
+    expect(row('Assessment completed')).toMatch(/^\d{2}:\d{2} [AP]M$/);
+    expect(row('Patient released')).toBeUndefined();
+  });
+
+  it('says the same thing as its own status line', () => {
+    assess();
+    useRecoveryStore().stampReleased();
+    expect(dispositionLine(note().disposition)).toBe(
+      'FINAL — pre-sedation assessment; sedation deferred',
+    );
+    expect(narrative()).toMatch(/pre-sedation assessment/);
+  });
+
+  it('reads as a sedation from the first sedative on', () => {
+    assess();
+    useEventLogStore().append('Preoperative Oral Dose', {
+      Drug: 'Triazolam',
+      Dose: '0.25 mg',
+      Route: 'PO swallowed',
+    });
+    useRecoveryStore().stampReleased();
+
+    expect(note().disposition.kind).toBe('sedation');
+    expect(note().narrative[0]).toMatch(/for Extraction #30 under moderate IV sedation\./);
+    expect(narrative()).toMatch(/Patient was released at \d{2}:\d{2} [AP]M\.$/);
+    expect(narrative()).not.toMatch(/pre-sedation assessment|Assessment completed/);
+    expect(row('Patient released')).toMatch(/^\d{2}:\d{2} [AP]M$/);
+    expect(row('Assessment completed')).toBeUndefined();
   });
 });
 

@@ -40,4 +40,38 @@ describe('classifyBp', () => {
     expect(classifyBp(120, 0)).toBeNull();
     expect(classifyBp(Number.NaN, 80)).toBeNull();
   });
+
+  /**
+   * Every line of the AHA table at the number itself and one below it. The
+   * cases above sit inside each band, so a threshold moved by a few points
+   * (180 to 185, found by breaking the rule on purpose, Nov 2026) passed.
+   */
+  it('changes category exactly on each AHA threshold, by either number', () => {
+    const category = (sbp: number, dbp: number) => classifyBp(sbp, dbp)?.category;
+
+    expect(category(119, 79)).toBe('normal');
+    expect(category(120, 79)).toBe('elevated');
+    expect(category(129, 79)).toBe('elevated');
+    expect(category(130, 79)).toBe('stage-1');
+    expect(category(119, 80)).toBe('stage-1');
+    expect(category(139, 89)).toBe('stage-1');
+    expect(category(140, 79)).toBe('stage-2');
+    expect(category(119, 90)).toBe('stage-2');
+    expect(category(179, 119)).toBe('stage-2');
+    expect(category(180, 79)).toBe('crisis');
+    expect(category(119, 120)).toBe('crisis');
+  });
+
+  it('changes severity exactly on each threshold as well', () => {
+    const severity = (sbp: number, dbp: number) => classifyBp(sbp, dbp)?.severity;
+
+    expect(severity(119, 79)).toBe('safe');
+    expect(severity(120, 79)).toBe('caution');
+    expect(severity(159, 99)).toBe('caution');
+    expect(severity(160, 79)).toBe('limit');
+    expect(severity(140, 100)).toBe('limit');
+    expect(severity(179, 119)).toBe('limit');
+    expect(severity(180, 79)).toBe('crisis');
+    expect(severity(119, 120)).toBe('crisis');
+  });
 });

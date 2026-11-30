@@ -72,9 +72,12 @@ export function useGasSwitch() {
     const prevN2oOn = iv.n2oOn;
     const prevO2OnlyOn = iv.o2OnlyOn;
     iv.setN2oOff();
+    // "via nasal hood" is the owner's wording (Nov 2026). The row used to say
+    // "via nasal cannula", a device nobody had tapped, where the practice's
+    // own protocol pages give 100% by the hood with the nitrous off.
     undo.stamp({
       event: GAS_OFF_EVENT,
-      details: { 'N₂O': 'Discontinued', 'O₂': '100% via nasal cannula' },
+      details: { 'N₂O': 'Discontinued', 'O₂': '100% via nasal hood' },
       toast: { label: '✓ N₂O off · O₂ 100% on', tone: 'safe' },
       revert: () => iv.restoreGasState(prevN2oOn, prevO2OnlyOn),
     });

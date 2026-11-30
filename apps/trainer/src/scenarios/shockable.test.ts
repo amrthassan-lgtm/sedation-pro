@@ -705,6 +705,60 @@ describe('"Shockable": a shock advised and not given lapses', () => {
     expect(logged(sim)).not.toContain('CPR stopped');
   });
 
+  /**
+   * The line she has always said after a shock, in the same place after a
+   * lapse (owner, Nov 2026): the question is gone, her hands are still off,
+   * and the player who froze on "Shock" is the one who needs telling.
+   */
+  it('twelve seconds after a lapse with nobody on his chest, the assistant says so, once', () => {
+    const REMINDER = 'Nobody’s on his chest, Doc.';
+    const sim = advisedOnce();
+    advance(sim, 30);
+    expect(lapses(sim)).toBe(1);
+    const logLines = sim.log.length;
+    advance(sim, 11.75);
+    expect(said(sim, 'DA')).not.toContain(REMINDER);
+    advance(sim, 0.5);
+    expect(sim.voices.at(-1)).toEqual({ who: 'DA', line: REMINDER });
+    // Said, never written: the timeline is the owner's one line about the lapse.
+    expect(sim.log).toHaveLength(logLines);
+    advance(sim, 60);
+    expect(said(sim, 'DA').filter((l) => l === REMINDER)).toHaveLength(1);
+    expect(sim.isOn('cpr')).toBe(false);
+  });
+
+  it('she says nothing when she is back on his chest by then', () => {
+    const REMINDER = 'Nobody’s on his chest, Doc.';
+    // Put back in the seconds after the lapse.
+    const late = advisedOnce();
+    advance(late, 35);
+    late.act('cpr');
+    advance(late, 20);
+    expect(said(late, 'DA')).not.toContain(REMINDER);
+    // Or put back while the question still stood.
+    const early = advisedOnce();
+    early.act('cpr');
+    advance(early, 50);
+    expect(lapses(early)).toBe(1);
+    expect(said(early, 'DA')).not.toContain(REMINDER);
+  });
+
+  it('each lapse left with nobody on his chest gets the reminder once', () => {
+    const REMINDER = 'Nobody’s on his chest, Doc.';
+    const sim = start({ forgiving: true });
+    toArrest(sim);
+    sim.act('call_911');
+    sim.act('aed');
+    expect(toAdvice(sim)).toBe(true);
+    advance(sim, 45);
+    expect(said(sim, 'DA').filter((l) => l === REMINDER)).toHaveLength(1);
+    // Two minutes on by the clock it looks again, and that question is left as well.
+    expect(toAdvice(sim)).toBe(true);
+    advance(sim, 45);
+    expect(lapses(sim)).toBe(2);
+    expect(said(sim, 'DA').filter((l) => l === REMINDER)).toHaveLength(2);
+  });
+
   it('the round goes on with no shock in it: its CPR, its two minutes with their card, and the AED looks again', () => {
     const sim = advisedOnce();
     advance(sim, 30);

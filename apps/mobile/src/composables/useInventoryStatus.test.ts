@@ -362,3 +362,32 @@ describe('live protocol-course data', () => {
     }
   });
 });
+
+/**
+ * A pen has no volume to multiply out, so the dose on its protocol box is
+ * held to the pen itself: "0.3 mg" printed as "3 mg" passed every test in
+ * the clinical app (found by changing doses on purpose, Nov 2026).
+ */
+describe('a pen on a protocol page is a pen in the cart', () => {
+  const pens = EMERGENCY_PROTOCOLS.flatMap((protocol) =>
+    protocol.steps.flatMap((step) =>
+      step.drug?.device === 'auto-injector' ? [{ page: protocol.id, drug: step.drug }] : [],
+    ),
+  );
+
+  it('found the pens it guards', () => {
+    expect(pens.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each(pens)('$page: $drug.name $drug.dose is the strength of a stocked pen', ({ drug }) => {
+    const stocked = EMERGENCY_INVENTORY.filter(
+      (row) => row.protocolDrugNames?.includes(drug.name) && /auto-injector/i.test(row.description),
+    ).map((row) => row.description);
+    expect(stocked.length).toBeGreaterThan(0);
+    const strength = new RegExp(`(?<![\\d.])${drug.dose.replace('.', '\\.')}(?![\\d.])`);
+    expect(
+      stocked.some((description) => strength.test(description)),
+      `no stocked pen is ${drug.dose}: ${stocked.join(' | ')}`,
+    ).toBe(true);
+  });
+});

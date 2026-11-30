@@ -266,6 +266,18 @@ const AED_ADVICE_LAPSES: Transition = {
 };
 
 /**
+ * When the AED's question was last answered or came down: a shock given, or
+ * one advised that lapsed. Null before the first of either.
+ */
+function shockSettledAt(ctx: Ctx): number | null {
+  const times = [ctx.last(SHOCK), ctx.last(LAPSED)].filter((t): t is number => t !== null);
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+/** One reminder for each time that question was settled, however long nobody is on his chest. */
+const idleSince = (ctx: Ctx): string => `idle@${ctx.count(SHOCK)}+${ctx.count(LAPSED)}`;
+
+/**
  * Hands are off his chest because the AED asked for it: it is analysing, or
  * has just advised or given a shock. Only if they were on it when it asked.
  */
@@ -644,21 +656,23 @@ export const shockable: Scenario = {
             },
             {
               // Said once the page's "right away" has passed, so it does not hand over the step.
+              // After a shock that lapsed as after one that was given (owner, Nov 2026): either
+              // way the AED's look is over, her hands are still off him, and nobody has said so.
               when: (ctx) => {
-                const shock = ctx.last(SHOCK);
+                const settled = shockSettledAt(ctx);
                 return (
-                  shock !== null &&
+                  settled !== null &&
                   !ctx.on('cpr') &&
                   aedStage(ctx) === 'timing' &&
-                  ctx.t - shock >= RIGHT_AWAY_SEC + 2 &&
-                  (ctx.last('cpr') ?? -Infinity) < shock &&
-                  !ctx.has(`idle@${ctx.count(SHOCK)}`)
+                  ctx.t - settled >= RIGHT_AWAY_SEC + 2 &&
+                  (ctx.last('cpr') ?? -Infinity) < settled &&
+                  !ctx.has(idleSince(ctx))
                 );
               },
               to: 'stay',
               beat: (ctx) => ({
                 voice: { who: 'DA', line: 'Nobody’s on his chest, Doc.' },
-                flags: [`idle@${ctx.count(SHOCK)}`],
+                flags: [idleSince(ctx)],
               }),
             },
             {
@@ -675,11 +689,10 @@ export const shockable: Scenario = {
             // first, and her two buttons must not come up under a finger on its way to "Shock".
             frontDeskAsks((ctx) => {
               const stage = aedStage(ctx);
-              const settled = Math.max(ctx.last(SHOCK) ?? -Infinity, ctx.last(LAPSED) ?? -Infinity);
               const busy =
                 stage === 'analysing' ||
                 stage === 'advised' ||
-                ctx.t - settled < RIGHT_AWAY_SEC + 2;
+                ctx.t - (shockSettledAt(ctx) ?? -Infinity) < RIGHT_AWAY_SEC + 2;
               return busy ? null : arrestedAt(ctx);
             }, FRONT_DESK_ASKS_AFTER_SEC),
           ],
