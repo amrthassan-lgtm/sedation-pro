@@ -312,6 +312,9 @@ the clinical app and must stay that way:
   well. The gap and the length are read from the BVM page's own sentence
   (`BREATH` in `engine/engine.ts`), and the debrief draws the squeezes as
   facts (`BreathStrip.vue`: solid on pace, outlined off it), never as advice.
+  Its minute is a minute of play, like the chart above it (`played` in
+  `engine/recorder.ts`): a wait the story skipped is a line under its card's
+  title, never time drawn as if nobody had squeezed the bag.
   A story test leaves `pacedBag` off, which is the assistant on the bag from
   the start with nothing to earn. No sound: the pacer keeps the alarms-only
   rule.
@@ -336,9 +339,11 @@ the clinical app and must stay that way:
   page's thirty and stands white for the two breaths of her pause (`CPR`,
   `compressions`, `pauses` in `engine/engine.ts`, read from the arrest page's
   own line). The AED is one button and says three lines (`AED_SAYS`): when it
-  analyses her hands come off by themselves, and after a shock nobody is on
-  the chest until the player says so. A round is played for half a minute and
-  the rest of its two minutes is a `cut`. The 1 mg ampule into the vein is the
+  analyses her hands come off by themselves, after a shock nobody is on the
+  chest until the player says so, and a shock it advises that nobody gives in
+  30 seconds comes down as "Shock not delivered" in the timeline, the round
+  going on without one. A round is played for half a minute and the rest of
+  its two minutes is a `cut`. The 1 mg ampule into the vein is the
   page's dose only while he has no pulse, and the same mistake as in every
   other room once he has one (`hadPulse` in `epinephrineOverdose`). With no
   pulse the monitor draws a flat pulse wave and no SpO₂ (`Drive.pulse`), and

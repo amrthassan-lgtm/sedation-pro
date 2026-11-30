@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
-import { pressureFell, pressureRange, readings } from '@/engine/recorder';
+import {
+  cutLabels as labelCuts,
+  played as playedOf,
+  pressureFell,
+  pressureRange,
+  readings,
+} from '@/engine/recorder';
 import type { CutRecord, LogEntry, Sample } from '@/engine/types';
 import { fmtClock } from '@/time';
 
@@ -32,10 +38,8 @@ const LOW = 60;
 const HIGH = 100;
 const LIMIT = 90;
 
-/** Story seconds with the skipped waits taken out, so the chart is time actually played. */
-function played(t: number): number {
-  return props.cuts.reduce((acc, cut) => (t > cut.at ? acc - cut.seconds : acc), t);
-}
+/** The chart is time actually played: the skipped waits are taken out. */
+const played = (t: number): number => playedOf(t, props.cuts);
 
 const span = computed(() => Math.max(30, played(props.history.at(-1)?.t ?? 0)));
 const x = (t: number): number => LEFT + ((W - LEFT - RIGHT) * played(t)) / span.value;
@@ -83,23 +87,7 @@ const noPulse = computed(() => {
   }));
 });
 
-/**
- * One label for each kind of cut, at the first of them, with how many there
- * were when it came more than once: the same card several rounds running
- * would otherwise be written over itself along the foot of the chart.
- */
-const cutLabels = computed(() => {
-  const out: Array<{ at: number; title: string; times: number }> = [];
-  for (const cut of props.cuts) {
-    const seen = out.find((label) => label.title === cut.title);
-    if (seen) seen.times += 1;
-    else out.push({ at: cut.at, title: cut.title, times: 1 });
-  }
-  return out.map((label) => ({
-    at: label.at,
-    text: label.times > 1 ? `${label.title} ×${label.times}` : label.title,
-  }));
-});
+const cutLabels = computed(() => labelCuts(props.cuts));
 
 /** A pin in a stretch with no reading stands at the foot of the chart. */
 const FOOT = H - BOTTOM - 7;

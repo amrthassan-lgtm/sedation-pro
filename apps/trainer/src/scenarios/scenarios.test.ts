@@ -294,10 +294,13 @@ describe('every scenario', () => {
         };
         const pick = <T>(list: ReadonlyArray<T>): T => list[next(list.length)]!;
         const sim = new Simulation(scenario, { pacedBag: true, forgiving: seed % 4 === 0 });
+        // One play in three answers nothing: a question left standing must not break a run either.
+        const answers = seed % 3 !== 0;
         for (let step = 0; step < 200 && !sim.ending; step += 1) {
           const roll = next(12);
-          if (sim.prompt && roll < 3) sim.answer(pick(sim.prompt.options).id);
-          else if (roll < 5) sim.act(pick(actions));
+          if (sim.prompt && roll < 3) {
+            if (answers) sim.answer(pick(sim.prompt.options).id);
+          } else if (roll < 5) sim.act(pick(actions));
           // The acts of a code, and the bag, more often than chance would tap them.
           else if (roll === 5) sim.act(pick(['cpr', 'aed', 'bvm', 'jaw_thrust', 'lma', 'king']));
           else if (roll < 9) sim.squeeze((1 + next(30)) / 10);

@@ -3,7 +3,8 @@ import { computed } from 'vue';
 import { findProtocol } from '@sedation-pro/clinical';
 
 import { BREATH } from '@/engine/engine';
-import type { Breath } from '@/engine/types';
+import { cutLabels, played, storyTime } from '@/engine/recorder';
+import type { Breath, CutRecord } from '@/engine/types';
 import { fmtClock } from '@/time';
 
 /**
@@ -12,10 +13,16 @@ import { fmtClock } from '@/time';
  * apart. A breath the engine found off the page's pace is an outline. Facts
  * only. What the rhythm should have been is the page's own line, printed
  * above it.
+ *
+ * The minute drawn is a minute of play, as the chart above it is time that
+ * was played. A wait the story skipped is a line across the strip under its
+ * card's own title, never a stretch drawn as if nobody had squeezed the bag
+ * in it: in "Shockable" the first skip comes seconds after the first breath.
  */
 const props = defineProps<{
   breaths: ReadonlyArray<Breath>;
   assistantBagging: ReadonlyArray<{ readonly from: number; readonly to: number }>;
+  cuts: ReadonlyArray<CutRecord>;
 }>();
 
 /** Long enough to read a rhythm, short enough that a breath is still a bar and not a hair. */
@@ -25,6 +32,8 @@ const H = 58;
 const PAD = 8;
 const BAR_TOP = 12;
 const BAR_H = 24;
+/** A row under the strip for the title of a wait the story skipped. */
+const LABEL_ROW = 13;
 
 const PAGE_LINE =
   findProtocol('bvm')?.steps.find((s) => s.text.includes('just enough to see the chest rise'))
@@ -36,21 +45,51 @@ const CPR_LINE =
 
 /** A squeeze is recorded when the bag is let go: it began its own length before that. */
 const began = (b: Breath): number => Math.max(0, b.t - b.held);
+/** Story seconds where the first squeeze began: the left-hand end of the strip. */
 const from = computed(() => {
   const first = props.breaths[0];
   return first ? began(first) : 0;
 });
+/** Seconds of play from there to a moment of the story. */
+const since = (t: number): number => played(t, props.cuts) - played(from.value, props.cuts);
 const x = (seconds: number): number => PAD + ((W - 2 * PAD) * seconds) / WINDOW_SEC;
 
 const bars = computed(() =>
   props.breaths
-    .filter((b) => began(b) - from.value <= WINDOW_SEC)
+    .filter((b) => since(began(b)) <= WINDOW_SEC)
     .map((b) => ({
-      x: x(began(b) - from.value),
+      x: x(since(began(b))),
       width: Math.max(3, x(Math.min(b.held, WINDOW_SEC)) - PAD),
       off: b.onPace === false,
     })),
 );
+
+/** The waits the story skipped inside the minute drawn. */
+const skips = computed(() =>
+  props.cuts.filter((cut) => {
+    const at = since(cut.at);
+    return at >= 0 && at < WINDOW_SEC;
+  }),
+);
+const skipLines = computed(() => skips.value.map((cut) => ({ at: cut.at, x: x(since(cut.at)) })));
+/** Each kind of skip named once, under its first line, to the side that has the room. */
+const skipLabels = computed(() =>
+  cutLabels(skips.value).map((label, i) => {
+    const at = x(since(label.at));
+    const before = at > W * 0.6;
+    return {
+      at: label.at,
+      text: label.text,
+      x: at + (before ? -4 : 4),
+      anchor: before ? 'end' : 'start',
+      y: H - 2 + (i % 2) * LABEL_ROW,
+    };
+  }),
+);
+/** The clock labels move down a row for each row of titles above them. */
+const height = computed(() => H + Math.min(2, skipLabels.value.length) * LABEL_ROW);
+/** The story clock at the right-hand end: a minute of play on, and whatever was skipped in it. */
+const until = computed(() => storyTime(played(from.value, props.cuts) + WINDOW_SEC, props.cuts));
 
 /** A run saved before breaths were judged says nothing about their pace, so neither does the strip. */
 const judged = computed(() => props.breaths.some((b) => typeof b.onPace === 'boolean'));
@@ -67,8 +106,8 @@ const marks = computed(() => {
 const handed = computed(() =>
   props.assistantBagging
     .map((span) => ({
-      from: Math.max(0, span.from - from.value),
-      to: Math.min(WINDOW_SEC, span.to - from.value),
+      from: Math.max(0, since(span.from)),
+      to: Math.min(WINDOW_SEC, since(span.to)),
     }))
     .filter((span) => span.to > span.from)
     .map((span) => ({ x: x(span.from), width: x(span.to) - x(span.from) })),
@@ -77,7 +116,8 @@ const handed = computed(() =>
 const summary = computed(() => {
   const first = bars.value.length;
   const all = props.breaths.length;
-  const window = `${first} in the first minute`;
+  const minute = skips.value.length > 0 ? 'the first minute of play' : 'the first minute';
+  const window = `${first} in ${minute}`;
   return all > first ? `${window} · ${all} in all` : window;
 });
 </script>
@@ -92,7 +132,7 @@ const summary = computed(() => {
     <p v-if="duringCpr && CPR_LINE" class="strip-page strip-page--cpr">
       <span class="eyebrow">Cardiac arrest page</span> {{ CPR_LINE }}
     </p>
-    <svg :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="`Breaths given: ${summary}`">
+    <svg :viewBox="`0 0 ${W} ${height}`" role="img" :aria-label="`Breaths given: ${summary}`">
       <rect
         v-for="(span, i) in handed"
         :key="`h${i}`"
@@ -123,9 +163,28 @@ const summary = computed(() => {
         :height="BAR_H"
         rx="2"
       />
-      <text class="axis" :x="PAD" :y="H - 2">{{ fmtClock(from) }}</text>
-      <text class="axis" :x="W - PAD" :y="H - 2" text-anchor="end">
-        {{ fmtClock(from + WINDOW_SEC) }}
+      <g class="cut">
+        <line
+          v-for="skip in skipLines"
+          :key="`c${skip.at}`"
+          :x1="skip.x"
+          :x2="skip.x"
+          :y1="2"
+          :y2="BAR_TOP + BAR_H + 10"
+        />
+        <text
+          v-for="label in skipLabels"
+          :key="`l${label.at}`"
+          :x="label.x"
+          :y="label.y"
+          :text-anchor="label.anchor"
+        >
+          {{ label.text }}
+        </text>
+      </g>
+      <text class="axis" :x="PAD" :y="height - 2">{{ fmtClock(from) }}</text>
+      <text class="axis" :x="W - PAD" :y="height - 2" text-anchor="end">
+        {{ fmtClock(until) }}
       </text>
     </svg>
     <p class="strip-note">
@@ -192,6 +251,17 @@ svg {
 }
 .handed {
   fill: var(--color-surface-overlay);
+}
+/* A wait the story skipped: the chart's own line and colour for it. */
+.cut line {
+  stroke: var(--train);
+  stroke-width: 1.2;
+  stroke-dasharray: 2 4;
+}
+.cut text {
+  fill: var(--train);
+  font-size: 11px;
+  font-family: var(--font-mono);
 }
 .axis {
   fill: var(--color-text-tertiary);
