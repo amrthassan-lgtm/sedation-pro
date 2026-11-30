@@ -167,7 +167,11 @@ function again(): void {
         </div>
       </dl>
       <FlightRecorder :history="run.history" :cuts="run.cuts" :log="run.log" />
-      <BreathStrip :breaths="run.breaths ?? []" :assistant-bagging="run.assistantBagging ?? []" />
+      <BreathStrip
+        :breaths="run.breaths ?? []"
+        :assistant-bagging="run.assistantBagging ?? []"
+        :cuts="run.cuts"
+      />
     </section>
 
     <section v-if="debrief.takeaways.length > 0">

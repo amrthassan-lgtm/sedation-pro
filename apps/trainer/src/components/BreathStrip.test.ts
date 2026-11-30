@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { findProtocol } from '@sedation-pro/clinical';
 
 import { BREATH, gapOnPace, holdOnPace } from '@/engine/engine';
-import type { Breath } from '@/engine/types';
+import type { Breath, CutRecord } from '@/engine/types';
 
 import BreathStrip from './BreathStrip.vue';
 
@@ -23,7 +23,8 @@ const every = (gap: number, times: number, from = 10, held = BREATH.overSec): Br
 const strip = (
   breaths: ReadonlyArray<Breath>,
   assistantBagging: Array<{ from: number; to: number }> = [],
-) => mount(BreathStrip, { props: { breaths, assistantBagging } });
+  cuts: ReadonlyArray<CutRecord> = [],
+) => mount(BreathStrip, { props: { breaths, assistantBagging, cuts } });
 
 describe('the breaths a debrief draws', () => {
   it('draws nothing for a run where the player never squeezed the bag', () => {
@@ -139,5 +140,96 @@ describe('the breaths a debrief draws', () => {
     const drawn = strip(every(BREATH.everySec, 4));
     expect(drawn.find('.strip-page--cpr').exists()).toBe(false);
     expect(drawn.find('.strip-note').text()).not.toContain('During CPR');
+  });
+});
+
+/**
+ * Found Nov 2026: "Shockable" skips the rest of a round seconds after the
+ * first pause, and the strip drew that skipped wait as most of a minute in
+ * which nobody squeezed the bag.
+ */
+describe('a wait the story skipped inside the minute drawn', () => {
+  /** The two breaths of a pause, the first let go at `from`. */
+  const pause = (from: number): Breath[] =>
+    [0, 2].map((after) => ({
+      t: from + after,
+      held: BREATH.overSec,
+      gap: after === 0 ? null : 2,
+      onPace: true,
+      towardHandOver: null,
+      cycle: 'pause' as const,
+    }));
+  /** The rest of a round, skipped twenty seconds of play after the first squeeze began at 0:10. */
+  const ROUND: CutRecord = { at: 30, seconds: 90, title: 'Two minutes of CPR' };
+  /** A pause before the skip and one eighteen seconds of play after the first: 1:58 on the clock. */
+  const eitherSide = [...pause(11), ...pause(11 + 18 + ROUND.seconds)];
+
+  const lefts = (drawn: ReturnType<typeof strip>, selector: string, attribute: string): number[] =>
+    drawn.findAll(selector).map((el) => Number(el.attributes(attribute)));
+
+  it('is not drawn as time: a breath after it stands its seconds of play from one before it', () => {
+    const drawn = strip(eitherSide, [], [ROUND]);
+    const marks = lefts(drawn, '.mark', 'x1');
+    const bars = lefts(drawn, '.bar', 'x');
+    expect(bars).toHaveLength(4);
+    expect(bars[0]).toBeCloseTo(marks[0]!);
+    // Eighteen seconds of play is three of the page's gaps along.
+    expect(bars[2]).toBeCloseTo(marks[3]!);
+    expect(drawn.text()).toContain('4 in the first minute of play');
+    // Drawn on the story clock, the second pause is past the end of the minute.
+    expect(strip(eitherSide).findAll('.bar')).toHaveLength(2);
+  });
+
+  it('is a line across the strip, named by its card’s own title', () => {
+    const drawn = strip(eitherSide, [], [ROUND]);
+    const marks = lefts(drawn, '.mark', 'x1');
+    const second = (marks[1]! - marks[0]!) / BREATH.everySec;
+    expect(drawn.findAll('.cut line')).toHaveLength(1);
+    expect(lefts(drawn, '.cut line', 'x1')[0]).toBeCloseTo(marks[0]! + 20 * second);
+    expect(drawn.findAll('.cut text').map((t) => t.text())).toEqual(['Two minutes of CPR']);
+    expect(drawn.text()).not.toMatch(/should|too fast|too slow|try/i);
+  });
+
+  it('ends on the story clock a minute of play on, with what was skipped in it', () => {
+    const drawn = strip(eitherSide, [], [ROUND]);
+    expect(drawn.findAll('.axis').map((a) => a.text())).toEqual(['0:10', '2:40']);
+    // A row for the title, and the clocks a row lower.
+    expect(drawn.find('svg').attributes('viewBox')).toBe('0 0 560 71');
+  });
+
+  it('names the same card once when it comes twice in the minute', () => {
+    const again: CutRecord = { at: 150, seconds: 90, title: 'Two minutes of CPR' };
+    const drawn = strip(eitherSide, [], [ROUND, again]);
+    expect(drawn.findAll('.cut line')).toHaveLength(2);
+    expect(drawn.findAll('.cut text').map((t) => t.text())).toEqual(['Two minutes of CPR ×2']);
+    expect(drawn.findAll('.axis').map((a) => a.text())).toEqual(['0:10', '4:10']);
+  });
+
+  it('shades the assistant’s turn in seconds of play as well', () => {
+    // The bag was handed over ten seconds of play in, and taken back fifty seconds of play in.
+    const drawn = strip(pause(11), [{ from: 20, to: 150 }], [ROUND]);
+    const marks = lefts(drawn, '.mark', 'x1');
+    const second = (marks[1]! - marks[0]!) / BREATH.everySec;
+    expect(lefts(drawn, '.handed', 'x')[0]).toBeCloseTo(marks[0]! + 10 * second);
+    expect(lefts(drawn, '.handed', 'width')[0]).toBeCloseTo(40 * second);
+  });
+
+  it('leaves a strip with no skip in its minute as it was', () => {
+    const later: CutRecord = { at: 300, seconds: 90, title: 'Two minutes of CPR' };
+    const drawn = strip(every(BREATH.everySec, 15), [], [later]);
+    expect(drawn.find('.cut line').exists()).toBe(false);
+    expect(drawn.find('.cut text').exists()).toBe(false);
+    expect(drawn.text()).toContain('11 in the first minute · 15 in all');
+    expect(drawn.find('svg').attributes('viewBox')).toBe('0 0 560 58');
+    expect(drawn.findAll('.axis').map((a) => a.text())).toEqual(['0:09', '1:09']);
+  });
+
+  it('is not moved by a skip that came before the first breath', () => {
+    const earlier: CutRecord = { at: 5, seconds: 90, title: 'Two minutes of CPR' };
+    const drawn = strip(every(BREATH.everySec, 15, 110), [], [earlier]);
+    expect(drawn.findAll('.bar')).toHaveLength(11);
+    expect(drawn.find('.cut line').exists()).toBe(false);
+    expect(drawn.text()).toContain('11 in the first minute · 15 in all');
+    expect(drawn.findAll('.axis').map((a) => a.text())).toEqual(['1:49', '2:49']);
   });
 });

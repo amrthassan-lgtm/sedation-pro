@@ -643,6 +643,306 @@ describe('"Shockable": the AED is one button and speaks for itself', () => {
   });
 });
 
+describe('"Shockable": a shock advised and not given lapses', () => {
+  const LAPSE = 'Shock not delivered';
+  const lapses = (sim: Simulation): number => logged(sim).filter((l) => l === LAPSE).length;
+  /** Shocks given within the page's "when advised": the timeline marks those as helping. */
+  const promptShocks = (sim: Simulation): number =>
+    sim.log.filter((l) => /^Shock \d+ delivered$/.test(l.text) && l.tone === 'good').length;
+
+  /** The code opened, 911 called, and the AED's first question on the screen. */
+  function advisedOnce(options: Options = {}): Simulation {
+    const sim = start(options);
+    toArrest(sim);
+    openTheCode(sim);
+    expect(toAdvice(sim)).toBe(true);
+    return sim;
+  }
+
+  it('thirty seconds unanswered, its question comes down and the timeline says so, in the words the owner approved', () => {
+    const sim = advisedOnce();
+    const advised = sim.t;
+    const spoken = sim.voices.length;
+    advance(sim, 29.5);
+    expect(sim.prompt?.id).toBe('shock');
+    expect(lapses(sim)).toBe(0);
+    advance(sim, 0.5);
+    expect(sim.prompt).toBeNull();
+    expect(sim.log.at(-1)).toMatchObject({ text: 'Shock not delivered', tone: 'bad' });
+    expect(sim.log.at(-1)!.t - advised).toBeCloseTo(30, 1);
+    // Nothing new is said, by the AED or by anyone, and nothing new is seen.
+    expect(sim.voices).toHaveLength(spoken);
+    expect(said(sim, 'AED')).toEqual([AED_SAYS.analysing, AED_SAYS.shock]);
+    expect(sim.scene).toBe(
+      'He stops answering. His arm slides off the armrest, and his chest is still.',
+    );
+    // The button went with the question: there is no shock left to give.
+    sim.answer('shock');
+    expect(sim.run.count('shock')).toBe(0);
+    advance(sim, 20);
+    expect(lapses(sim)).toBe(1);
+  });
+
+  it('her hands stay where they were: off his chest until CPR is tapped, as after a shock', () => {
+    const sim = advisedOnce();
+    expect(sim.isOn('cpr')).toBe(false);
+    advance(sim, 45);
+    expect(lapses(sim)).toBe(1);
+    expect(sim.isOn('cpr')).toBe(false);
+    expect(sim.compressions).toBeNull();
+    sim.act('cpr');
+    expect(sim.voices.at(-1)).toEqual({ who: 'DA', line: 'Back on his chest.' });
+    // No shock went before these: they are not the page's compressions "right away".
+    expect(sim.log.at(-1)).toMatchObject({ text: 'CPR resumed', tone: 'neutral' });
+  });
+
+  it('put back on his chest while the question stood, she is left there', () => {
+    const sim = advisedOnce();
+    sim.act('cpr');
+    advance(sim, 30.5);
+    expect(lapses(sim)).toBe(1);
+    expect(sim.isOn('cpr')).toBe(true);
+    expect(logged(sim)).not.toContain('CPR stopped');
+  });
+
+  it('the round goes on with no shock in it: its CPR, its two minutes with their card, and the AED looks again', () => {
+    const sim = advisedOnce();
+    advance(sim, 30);
+    const lapsed = sim.t;
+    sim.act('cpr');
+    expect(toAdvice(sim)).toBe(true);
+    // Half a minute played, the rest of the page's two minutes skipped, then its look.
+    expect(sim.cuts).toHaveLength(1);
+    expect(sim.cuts[0]).toMatchObject({ title: 'Two minutes of CPR' });
+    expect(sim.cuts[0]!.seconds).toBeCloseTo(90, 0);
+    expect(sim.t - lapsed).toBeCloseTo(124, 0);
+    expect(logged(sim).filter((l) => l === 'AED: analyzing')).toHaveLength(2);
+    expect(sim.run.count('aed:advised')).toBe(2);
+    expect(said(sim, 'AED')).toEqual([
+      AED_SAYS.analysing,
+      AED_SAYS.shock,
+      AED_SAYS.analysing,
+      AED_SAYS.shock,
+    ]);
+    // The first shock given is the first shock, whichever advice it answers.
+    sim.answer('shock');
+    expect(sim.log.at(-1)).toMatchObject({ text: 'Shock 1 delivered', tone: 'good' });
+    expect(lapses(sim)).toBe(1);
+  });
+
+  it('with nobody on his chest it looks again two minutes after the lapse, by the clock', () => {
+    const sim = start({ forgiving: true });
+    toArrest(sim);
+    sim.act('call_911');
+    sim.act('aed');
+    expect(toAdvice(sim)).toBe(true);
+    advance(sim, 30);
+    const lapsed = sim.t;
+    expect(sim.prompt).toBeNull();
+    expect(toAdvice(sim)).toBe(true);
+    expect(sim.t - lapsed).toBeCloseTo(124, 0);
+    expect(sim.cuts).toEqual([]);
+    expect(lapses(sim)).toBe(1);
+  });
+
+  it('a lapsed advice was not shocked "when advised", whatever is done afterwards', () => {
+    const sim = advisedOnce();
+    advance(sim, 30);
+    sim.act('cpr');
+    untilEndRestarting(sim);
+    expect(sim.endingKey).toBe('ems_cpr');
+    // Every shock that was given was given the moment it was advised: the lapse alone is the miss.
+    expect(lapses(sim)).toBe(1);
+    expect(sim.run.count('shock')).toBeGreaterThan(1);
+    expect(promptShocks(sim)).toBe(sim.run.count('shock'));
+    expect(part(sim, 'shock', 'shock when advised')).toBe('missed');
+    expect(part(sim, 'shock', 'then CPR for 2 minutes right away')).toBe('done');
+    expect(row(sim, 'shock').result).toBe('partial');
+    expect(gradeRun(shockable, sim).clean).toBe(false);
+  });
+
+  it('nor does the next shock, given at once, make up for it when EMS walks in on its heels', () => {
+    /** The first advice left to lapse, every later one shocked the moment it comes, to the end. */
+    const play = (callAt: number | null): Simulation => {
+      const sim = start(callAt === null ? { forgiving: true } : {});
+      toArrest(sim);
+      for (const id of ['cpr', 'jaw_thrust', 'bvm', 'aed']) sim.act(id);
+      for (let i = 0; i < 4 * 900 && !sim.ending; i += 1) {
+        if (callAt !== null && sim.t >= callAt && sim.run.at('call_911') === null) {
+          sim.act('call_911');
+        }
+        if (sim.log.at(-1)?.text === LAPSE) sim.act('cpr');
+        if (sim.prompt?.id === 'shock' && sim.run.count('aed:advised') > 1) {
+          sim.answer('shock');
+          sim.act('cpr');
+        }
+        sim.tick(0.25);
+      }
+      return sim;
+    };
+    // Played once with nobody called, to learn when the AED advises for the fifth time.
+    const dry = play(null);
+    const fifth = dry.log.filter((l) => l.text === 'AED: shock advised').map((l) => l.t)[4]!;
+    expect(fifth).toBeGreaterThan(480 + 6);
+
+    // The same code, called so that they walk in five seconds after that advice was answered.
+    const sim = play(fifth + 5 - 480);
+    expect(sim.t).toBeCloseTo(fifth + 5, 0);
+    expect(sim.endingKey).toBe('ems_cpr');
+    expect(sim.run.count('aed:advised')).toBe(5);
+    expect(sim.run.count('shock')).toBe(4);
+    expect(part(sim, 'shock', 'shock when advised')).toBe('missed');
+  });
+
+  it('it costs a round, not the page: three shocks as the page writes them still bring his pulse back, and it is no clean run', () => {
+    const sim = advisedOnce();
+    advance(sim, 30);
+    sim.act('cpr');
+    shock(sim);
+    drawAndGive(sim, 'naloxone', 1);
+    shock(sim);
+    epinephrine(sim);
+    shock(sim);
+    amiodarone(sim);
+    expect(until(sim, 'rosc')).toBe(true);
+    sim.act('pulse_check');
+    expect(untilEnd(sim)).toBe(true);
+    expect(sim.endingKey).toBe('pulse_ems');
+    expect(lapses(sim)).toBe(1);
+    expect(sim.run.count('shock')).toBe(3);
+    expect(promptShocks(sim)).toBe(3);
+    const debrief = gradeRun(shockable, sim);
+    expect(debrief.clean).toBe(false);
+    expect(debrief.done).toBe(debrief.of - 1);
+    expect(row(sim, 'shock').result).toBe('partial');
+    expect(part(sim, 'shock', 'shock when advised')).toBe('missed');
+  });
+
+  it.each([
+    ['in a story', {}],
+    ['in the room, with the bag in the player’s hand', { pacedBag: true }],
+  ] as const)(
+    'the question left unanswered, her back on his chest and nobody called: %s it no longer sits silent, and it ends',
+    (_where, options) => {
+      const sim = start(options);
+      toArrest(sim);
+      for (const id of ['cpr', 'jaw_thrust', 'bvm', 'aed']) sim.act(id);
+      expect(toAdvice(sim)).toBe(true);
+      const advised = sim.t;
+      sim.act('cpr');
+
+      // Nothing more is tapped or answered. Before the lapse this sat as it was for good.
+      let asked: number | null = null;
+      for (let i = 0; i < 4 * 1800 && !sim.ending; i += 1) {
+        sim.tick(0.25);
+        if (asked === null && sim.prompt?.id === 'front_desk_911') asked = sim.t;
+      }
+      const at = (text: string): number[] => sim.log.filter((l) => l.text === text).map((l) => l.t);
+
+      // Its question came down at thirty seconds, and the round went on under her hands.
+      expect(at(LAPSE)[0]! - advised).toBeCloseTo(30, 1);
+      expect(sim.cuts.map((c) => c.title)).toEqual(['Two minutes of CPR']);
+      // At the end of that round it looked again, took her hands off, and advised again.
+      const looks = at('AED: analyzing');
+      expect(looks.length).toBeGreaterThanOrEqual(2);
+      expect(looks[1]! - at(LAPSE)[0]!).toBeCloseTo(120, 0);
+      expect(at(LAPSE)).toHaveLength(2);
+      // With that question down too, the front desk asks what was due: once the seconds
+      // she leaves after a shock have passed, so that her buttons do not come up under a
+      // finger on its way to "Shock".
+      expect(asked).not.toBeNull();
+      expect(asked! - at(LAPSE)[1]!).toBeGreaterThanOrEqual(12);
+      expect(asked! - at(LAPSE)[1]!).toBeLessThan(12.5);
+      expect(sim.run.count('asked:front_desk_911')).toBeGreaterThanOrEqual(1);
+      // Nobody put her back on his chest after its second look: three minutes of that, and it is over.
+      expect(sim.endingKey).toBe('lost');
+      expect(sim.t - looks[1]!).toBeCloseTo(180, 0);
+      expect(part(sim, 'shock', 'shock when advised')).toBe('missed');
+    },
+  );
+
+  it('the front desk leaves the same seconds after it comes down as after a shock', () => {
+    const sim = start({ forgiving: true });
+    toArrest(sim);
+    for (const id of ['cpr', 'jaw_thrust', 'bvm', 'aed']) sim.act(id);
+    // Two questions left to lapse, with her put back on his chest after the first.
+    expect(toAdvice(sim)).toBe(true);
+    advance(sim, 30);
+    sim.act('cpr');
+    expect(toAdvice(sim)).toBe(true);
+    advance(sim, 30);
+    expect(lapses(sim)).toBe(2);
+    // Her two minutes were up long ago, and the AED's question is down.
+    expect(sim.t - sim.run.entered('arrest')!).toBeGreaterThan(120);
+    expect(sim.prompt).toBeNull();
+    advance(sim, 11.75);
+    expect(sim.prompt).toBeNull();
+    advance(sim, 0.5);
+    expect(sim.prompt?.voice).toEqual({ who: 'Front desk', line: 'Do you want me to call 911?' });
+  });
+
+  it('a team that compresses, never shocks and never calls is asked by the front desk every round', () => {
+    const sim = start();
+    toArrest(sim);
+    for (const id of ['cpr', 'jaw_thrust', 'bvm', 'aed']) sim.act(id);
+    const asks: number[] = [];
+    let asking = 0;
+    for (let i = 0; i < 4 * 1800 && !sim.ending; i += 1) {
+      // Back on his chest each time its question has come down. Nothing is ever answered.
+      if (sim.log.at(-1)?.text === LAPSE) sim.act('cpr');
+      sim.tick(0.25);
+      const count = sim.run.count('asked:front_desk_911');
+      if (count > asking) {
+        asks.push(sim.t);
+        // Never over the AED: its question is down by the time she asks.
+        expect(sim.prompt?.id).toBe('front_desk_911');
+      }
+      asking = count;
+    }
+    // Their own choice, round after round: it is never silent, and it does not end by itself.
+    expect(sim.ending).toBeNull();
+    expect(sim.run.count('shock')).toBe(0);
+    expect(lapses(sim)).toBeGreaterThan(8);
+    expect(asks.length).toBeGreaterThan(8);
+    for (let i = 1; i < asks.length; i += 1) {
+      expect(asks[i]! - asks[i - 1]!).toBeGreaterThanOrEqual(120);
+      expect(asks[i]! - asks[i - 1]!).toBeLessThan(180);
+    }
+  });
+
+  it('in any order of play its question never stands longer than that', () => {
+    for (let seed = 1; seed <= 40; seed += 1) {
+      let state = seed * 2_246_822_519;
+      const next = (n: number): number => {
+        state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+        return state % n;
+      };
+      const pick = <T>(list: ReadonlyArray<T>): T => list[next(list.length)]!;
+      const sim = start({ pacedBag: seed % 2 === 0, forgiving: seed % 4 === 0 });
+      for (let step = 0; step < 300 && !sim.ending; step += 1) {
+        const roll = next(8);
+        if (roll === 0) sim.act(pick(['cpr', 'aed', 'bvm', 'jaw_thrust', 'call_911']));
+        else if (roll === 1 && sim.prompt?.id === 'front_desk_911') sim.answer('not_yet');
+        else if (roll === 2) sim.squeeze(1);
+        sim.tick((1 + next(24)) / 4);
+        if (sim.prompt?.id === 'shock') {
+          const stood = sim.t - sim.run.last('aed:advised')!;
+          expect(stood, `seed ${seed}`).toBeLessThan(30.5);
+        }
+      }
+      // Nobody ever shocked: each time it came down by itself, that was thirty seconds after it went up.
+      expect(sim.run.count('shock'), `seed ${seed}`).toBe(0);
+      const advices = sim.log.filter((l) => l.text === 'AED: shock advised').map((l) => l.t);
+      for (const lapse of sim.log.filter((l) => l.text === LAPSE)) {
+        const advice = advices.filter((t) => t <= lapse.t).at(-1);
+        expect(advice, `seed ${seed}`).toBeDefined();
+        expect(lapse.t - advice!, `seed ${seed}`).toBeGreaterThanOrEqual(30);
+        expect(lapse.t - advice!, `seed ${seed}`).toBeLessThan(30.5);
+      }
+    }
+  });
+});
+
 describe('"Shockable": a round is played, then its two minutes are skipped with a card', () => {
   it('after half a minute of CPR the story lands on the page’s two minutes, and the AED analyses', () => {
     const sim = start();
@@ -1267,7 +1567,12 @@ describe('"Shockable": EMS takes over', () => {
   });
 
   it('with his pulse back and nobody having felt for it, he is taken as he is', () => {
-    /** The page, with the first two shocks left waiting so that the code runs long. */
+    /**
+     * The page, begun late and with the AED's first question left to lapse, so
+     * that the code runs long enough for an ambulance to be at the door. The
+     * call has to fall in the slow start: a moment the story skips cannot be
+     * the moment somebody phones.
+     */
     const play = (callAt: number | null): Simulation => {
       const sim = start();
       const tick = (): void => {
@@ -1284,17 +1589,20 @@ describe('"Shockable": EMS takes over', () => {
         until(() => sim.t - from >= seconds);
       };
       const advised = (): boolean => sim.prompt?.id === 'shock';
+      const lapsed = (): boolean => sim.log.at(-1)?.text === 'Shock not delivered';
       until(() => sim.phase === 'arrest');
+      wait(70);
       sim.act('cpr');
       sim.act('jaw_thrust');
       sim.act('bvm');
       sim.act('aed');
       until(advised);
-      wait(110);
+      until(lapsed);
+      sim.act('cpr');
+      until(advised);
       sim.answer('shock');
       sim.act('cpr');
       until(advised);
-      wait(110);
       sim.answer('shock');
       sim.act('cpr');
       epinephrine(sim);
@@ -1310,7 +1618,9 @@ describe('"Shockable": EMS takes over', () => {
     expect(back).toBeGreaterThan(480 + 6);
 
     // The same code, called so that they walk in five seconds after it does.
-    const sim = play(back + 5 - 480);
+    const called = back + 5 - 480;
+    expect(called).toBeLessThan(70);
+    const sim = play(called);
     expect(sim.phase).toBe('rosc');
     expect(sim.t).toBe(back);
     expect(untilEnd(sim)).toBe(true);
@@ -1319,7 +1629,8 @@ describe('"Shockable": EMS takes over', () => {
     expect(sim.ending?.text).toBe('He leaves with EMS. He has a pulse again.');
     // His pulse came back: the page's last step was never reached.
     expect(row(sim, 'until_ems').result).toBe('na');
-    // The two shocks that were left waiting were not "when advised".
+    // The shock it advised and nobody gave was not shocked "when advised".
+    expect(logged(sim).filter((l) => l === 'Shock not delivered')).toHaveLength(1);
     expect(part(sim, 'shock', 'shock when advised')).toBe('missed');
   });
 });

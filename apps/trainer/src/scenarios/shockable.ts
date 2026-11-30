@@ -48,9 +48,10 @@ import {
  * the player runs the code from the bag: the breaths in her pauses are the
  * player's to give. The AED is one button and speaks for itself. It takes
  * her hands off when it analyses, and after a shock nobody is on the chest
- * until the player says so. Each round is played for half a minute and its
- * two minutes are then skipped with a card. The pulse comes back in the round
- * after the third shock, and only if the page was followed up to there.
+ * until the player says so. A shock it advises and nobody gives lapses, and
+ * the round goes on without one. Each round is played for half a minute and
+ * its two minutes are then skipped with a card. The pulse comes back in the
+ * round after the third shock, and only if the page was followed up to there.
  *
  * The 1 mg ampule into the vein is the mistake in every other room. Here it
  * is the page's own dose for as long as he has no pulse, and the same mistake
@@ -87,6 +88,12 @@ const PADS_ON_SEC = 5;
 const ANALYSIS_SEC = 4;
 /** A shock given within this long of the advice is the page's "when advised". */
 const WHEN_ADVISED_SEC = 15;
+/**
+ * A shock advised and not given: after this long the AED's question comes
+ * down and the round goes on without one. Pacing: without it a question
+ * nobody answers would hold the whole story still.
+ */
+const ADVICE_STANDS_SEC = 30;
 /** CPR back on within this long of a shock is the page's "right away". */
 const RIGHT_AWAY_SEC = 10;
 /** A round is played for this long before the story skips to the end of its two minutes. */
@@ -126,6 +133,7 @@ const GIVEN = 'Given: midazolam 4 mg and fentanyl 50 mcg. Last dose eight minute
 const ANALYSIS = 'aed:analysis';
 const ADVISED = 'aed:advised';
 const NO_SHOCK = 'aed:no_shock';
+const LAPSED = 'aed:lapsed';
 const SHOCK = 'shock';
 const ROUND_SKIPPED = 'round:skipped';
 const CPR_STARTED = 'cpr:started';
@@ -173,9 +181,14 @@ const OVERDOSE = epinephrineOverdose(
 
 type AedStage = 'off' | 'placed' | 'analysing' | 'advised' | 'timing';
 
-/** When the AED last gave its verdict: a shock delivered, or none advised. */
+/**
+ * When the AED's last look was settled: a shock delivered, none advised, or
+ * one advised that nobody gave. Its next round is timed from there.
+ */
 function verdictAt(ctx: Ctx): number | null {
-  const times = [ctx.last(SHOCK), ctx.last(NO_SHOCK)].filter((t): t is number => t !== null);
+  const times = [ctx.last(SHOCK), ctx.last(NO_SHOCK), ctx.last(LAPSED)].filter(
+    (t): t is number => t !== null,
+  );
   return times.length > 0 ? Math.max(...times) : null;
 }
 
@@ -231,6 +244,24 @@ const AED_ADVISES_NONE: Transition = {
     voice: { who: 'AED', line: AED_SAYS.noShock },
     log: 'AED: no shock advised',
     counts: [NO_SHOCK],
+  },
+};
+
+/**
+ * Nobody gave the shock it advised: its question comes down and the round
+ * goes on with none in it. Her hands are left where they are, which is off
+ * his chest unless the player has put her back. It says nothing: the line in
+ * the timeline is the owner's wording, and the only one (Nov 2026).
+ */
+const AED_ADVICE_LAPSES: Transition = {
+  when: (ctx) =>
+    aedStage(ctx) === 'advised' && ctx.t - (ctx.last(ADVISED) ?? ctx.t) >= ADVICE_STANDS_SEC,
+  to: 'stay',
+  beat: {
+    log: 'Shock not delivered',
+    tone: 'bad',
+    counts: [LAPSED],
+    settles: SHOCK_ADVISED.id,
   },
 };
 
@@ -453,15 +484,19 @@ function cprAfterEveryShock(run: Ctx): boolean | null {
   return true;
 }
 
-/** Every shock the AED advised was given, and within the page's "when advised". */
+/**
+ * Every shock the AED advised was given, and within the page's "when advised".
+ * One that lapsed, or came down with the pads, was not. The one on the screen
+ * as the run ends is left out while it could still have been given in time.
+ */
 function shockedWhenAdvised(run: Ctx): boolean | null {
   const advised = run.count(ADVISED);
-  const shocks = run.count(SHOCK);
   if (advised === 0) return null;
-  const lastStillDue =
-    shocks === advised - 1 && run.t - (run.last(ADVISED) ?? run.t) <= WHEN_ADVISED_SEC;
-  if (lastStillDue && shocks === 0) return null;
-  return (shocks === advised || lastStillDue) && !run.has(SHOCK_LATE);
+  const stillDue =
+    aedStage(run) === 'advised' && run.t - (run.last(ADVISED) ?? run.t) <= WHEN_ADVISED_SEC;
+  const settled = stillDue ? advised - 1 : advised;
+  if (settled === 0) return null;
+  return run.count(SHOCK) === settled && !run.has(SHOCK_LATE);
 }
 
 /** How EMS finds him if they are at the door before the story is over. */
@@ -597,6 +632,7 @@ export const shockable: Scenario = {
             },
             AED_ANALYSES,
             AED_ADVISES_A_SHOCK,
+            AED_ADVICE_LAPSES,
             {
               // The round's two minutes, skipped whole once enough of it was played.
               when: (ctx) => roundSkip(ctx) > 0,
@@ -634,15 +670,16 @@ export const shockable: Scenario = {
               to: 'stay',
               beat: { flags: [BAGGED_ON_A_TUBE] },
             },
-            // With nobody called, she asks. Not over the AED, whose question comes first,
-            // and not in the seconds after a shock, when the chest comes first.
+            // With nobody called, she asks. Not over the AED, whose question comes first, and
+            // not in the seconds after that question is answered or comes down: the chest comes
+            // first, and her two buttons must not come up under a finger on its way to "Shock".
             frontDeskAsks((ctx) => {
               const stage = aedStage(ctx);
-              const shock = ctx.last(SHOCK);
+              const settled = Math.max(ctx.last(SHOCK) ?? -Infinity, ctx.last(LAPSED) ?? -Infinity);
               const busy =
                 stage === 'analysing' ||
                 stage === 'advised' ||
-                (shock !== null && ctx.t - shock < RIGHT_AWAY_SEC + 2);
+                ctx.t - settled < RIGHT_AWAY_SEC + 2;
               return busy ? null : arrestedAt(ctx);
             }, FRONT_DESK_ASKS_AFTER_SEC),
           ],
