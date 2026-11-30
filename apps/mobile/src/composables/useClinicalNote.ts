@@ -196,6 +196,15 @@ export function useClinicalNote(): ComputedRef<ClinicalNote> {
     // opened: a note sent the morning after carried the wrong date of service.
     const lastEvent = events.value[events.value.length - 1];
     const serviceAt = lastEvent ? lastEvent.timestamp : Date.now();
+
+    // The kind of visit, worked out once: the status line, the opening
+    // sentence and the closing one all read it, so they cannot disagree.
+    // Bedtime pre-med is take-home, not an in-office sedative → excluded by
+    // not being one of these inputs.
+    const kind = classifyEncounter({
+      oralPremedGiven: events.value.some((e) => e.event === 'Preoperative Oral Dose'),
+      ivMedGiven: iv.doses.length > 0,
+    });
     const serviceDate = new Date(serviceAt).toLocaleDateString(undefined, {
       year: 'numeric',
       month: 'long',
@@ -417,7 +426,12 @@ export function useClinicalNote(): ComputedRef<ClinicalNote> {
             : '—',
       ],
       ['IV catheter removed', fmtClock(recovery.ivOutAt)],
-      ['Patient released', fmtClock(recovery.releasedAt)],
+      // The same stamp, named for the button that set it: on an assessment-only
+      // visit that button reads "Complete Assessment" and nobody was released.
+      [
+        kind === 'assessment' ? 'Assessment completed' : 'Patient released',
+        fmtClock(recovery.releasedAt),
+      ],
     );
 
     // -------- Narrative paragraphs -----------------------------------------
@@ -429,13 +443,19 @@ export function useClinicalNote(): ComputedRef<ClinicalNote> {
     // Para 1 — Identification + procedure
     {
       const intro = patientIntro(patient.name, patient.age, patient.mrn);
-      const proc = patient.procedure?.trim() || 'a planned dental procedure';
+      const procedure = patient.procedure?.trim() ?? '';
       const prov = patient.provider?.trim() || 'the attending provider';
       const asst = patient.assistants?.trim();
       const asstSentence = asst ? ` Dental assistant: ${asst}.` : '';
-      narrative.push(
-        `${intro} presented to ${formulary.practiceName} on ${serviceDate} for ${proc} under moderate IV sedation. Attending provider: ${prov}.${asstSentence}`,
-      );
+      const who = `${intro} presented to ${formulary.practiceName} on ${serviceDate}`;
+      // An assessment-only visit says so (owner, Nov 2026). It used to open
+      // "for <procedure> under moderate IV sedation" on a day nothing was
+      // given, under a status line that read "sedation deferred".
+      const why =
+        kind === 'assessment'
+          ? `for a pre-sedation assessment.${procedure ? ` Planned procedure: ${procedure}.` : ''}`
+          : `for ${procedure || 'a planned dental procedure'} under moderate IV sedation.`;
+      narrative.push(`${who} ${why} Attending provider: ${prov}.${asstSentence}`);
     }
 
     // Para 2 — Pre-sedation findings
@@ -584,10 +604,16 @@ export function useClinicalNote(): ComputedRef<ClinicalNote> {
       // file used to print "was discharged accompanied by" on a note whose
       // own header read "patient not yet released".
       if (recovery.releasedAt !== null) {
-        const companion = recovery.companionDocumented
-          ? `, accompanied by ${recovery.companionName} (${recovery.companionRelation})`
-          : '';
-        sentences.push(`Patient was released at ${fmtClock(recovery.releasedAt)}${companion}.`);
+        if (kind === 'assessment') {
+          // The stamp of "Complete Assessment": nobody was sedated, so nobody
+          // was released, and no companion is named with it.
+          sentences.push(`Assessment completed at ${fmtClock(recovery.releasedAt)}.`);
+        } else {
+          const companion = recovery.companionDocumented
+            ? `, accompanied by ${recovery.companionName} (${recovery.companionRelation})`
+            : '';
+          sentences.push(`Patient was released at ${fmtClock(recovery.releasedAt)}${companion}.`);
+        }
       }
       const rx = recovery.prescriptions.trim();
       if (rx !== '') {
@@ -595,14 +621,6 @@ export function useClinicalNote(): ComputedRef<ClinicalNote> {
       }
       if (sentences.length > 0) narrative.push(sentences.join(' '));
     }
-
-    // -------- Encounter kind (derived) ------------------------------------
-    // Bedtime pre-med is take-home, not an in-office sedative → excluded by
-    // not being one of these inputs.
-    const kind = classifyEncounter({
-      oralPremedGiven: events.value.some((e) => e.event === 'Preoperative Oral Dose'),
-      ivMedGiven: iv.doses.length > 0,
-    });
 
     // -------- Chronology table --------------------------------------------
 

@@ -18,7 +18,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the nine-phase plan.
 
 - **Phase 0 — Foundation scaffold:** done.
 - **Phase 1 — Clinical engine:** done (`@sedation-pro/clinical` v0.1.0).
-- **Version 1 (Nov 2026, now 1.1.34):** the app the practice runs: assessment, oral
+- **Version 1 (Nov 2026, now 1.1.35):** the app the practice runs: assessment, oral
   and IV sedation, recovery, clinical note, Open Dental filing, emergency
   protocols and the crash-cart inventory. `APP_VERSION` in
   `apps/mobile/src/config/version.ts` is the number shown on screen and on
@@ -166,7 +166,13 @@ pnpm --filter @sedation-pro/mobile dev
   instructions sentence only from its ticked boxes. The tables print the
   word on the button that was tapped, never a stored code. The note names
   no limit the app worked out: no dose ceiling, no percentage of one, no
-  "safe". Those stay on the sedation screens, where they guide the hand. Any new sentence
+  "safe". Those stay on the sedation screens, where they guide the hand. An
+  assessment-only visit reads as one: its opening sentence ("for a
+  pre-sedation assessment"), its closing one and its Recovery row
+  ("Assessment completed") are written from the same `kind` as the status
+  line, never the sedation sentences. The gas-off row reads "O₂: 100% via
+  nasal hood", the owner's wording: it named a nasal cannula until then, a
+  device nobody had tapped. Any new sentence
   the note writes by itself, and any new log line, is shown to the owner for
   approval first. Audit for this whenever the note or the log is touched.
 - **"EKG leads placed" lives on the Pre-Op Vitals card, and the first stamp
@@ -207,6 +213,14 @@ pnpm --filter @sedation-pro/mobile dev
   junctional and anaphylaxis steps stayed off-guideline for ten days behind
   labels). Then move the row's date forward a year. This environment blocks
   heart.org; say which sources were read and which were summaries.
+- **Every dose on a protocol page is multiplied out (Nov 2026).**
+  `packages/clinical/src/protocols/emergency-doses.test.ts` holds each box's
+  dose to its volume times its strength, each draw-up row likewise, and a
+  step's sentence to its own box. A row it cannot read fails: write the dose
+  the way the others are written, or teach the test the new form on purpose.
+  A pen has no volume, so its dose is held to the stocked pen in
+  `useInventoryStatus.test.ts`. The vitals tests pin every threshold at the
+  number itself and one below it; a rule moved by a few points used to pass.
 - **Protocol drawings are reviewed art (owner, Nov 2026).** They live in
   `apps/mobile/src/assets/protocol-figures/`, are listed in
   `apps/mobile/src/data/protocolFigures.ts` and are attached by `figure` on a
@@ -342,7 +356,8 @@ the clinical app and must stay that way:
   analyses her hands come off by themselves, after a shock nobody is on the
   chest until the player says so, and a shock it advises that nobody gives in
   30 seconds comes down as "Shock not delivered" in the timeline, the round
-  going on without one. A round is played for half a minute and the rest of
+  going on without one. Twelve seconds after either, with nobody on the
+  chest, the assistant says so, once. A round is played for half a minute and the rest of
   its two minutes is a `cut`. The 1 mg ampule into the vein is the
   page's dose only while he has no pulse, and the same mistake as in every
   other room once he has one (`hadPulse` in `epinephrineOverdose`). With no
