@@ -989,15 +989,14 @@ export const EMERGENCY_INVENTORY: ReadonlyArray<InventoryItem> = [
     // every MIX FIRST recipe, and labetalol and cardiac lidocaine. Amiodarone
     // moved to the 3 ml syringe, a whole vial each (owner, Nov 2026).
     id: 'syringe-10ml',
-    drug: '10 mL Syringe',
-    description: 'Every mix, and every draw over 3 ml',
-    lot: '',
+    drug: 'BD 10 mL Syringe',
+    description: 'Luer-Lok tip, no needle — every mix, and every draw over 3 ml — Box of 200',
+    lot: '6282960',
     ndc: '',
     quantity: 1,
-    expiresOn: '',
+    expiresOn: '2031-09-30',
     category: 'equipment',
-    noExpiry: true,
-    // Owner/purchasing note (kept out of the screen): Owner confirmed on hand (2026-11-14). Everyday sedation supply — stock tracked, expiry not. Pack size and needle not yet recorded
+    // Owner/purchasing note (kept out of the screen): BD REF 302995, box of 200, read from the owner's photo of the box label (2026-12-08). Dated now, like the 60 mL syringe, so it warns before it lapses
   },
   {
     id: 'cric-kit',
@@ -1018,8 +1017,8 @@ export const EMERGENCY_INVENTORY: ReadonlyArray<InventoryItem> = [
     quantity: 1,
     expiresOn: '',
     category: 'equipment',
-    awaitingPhoto: true,
-    // Owner/purchasing note (kept out of the screen): Adults only (no pediatric sedation): keep until expiry, do not reorder. Read the expiry at the next emergency training
+    noExpiry: true,
+    // Owner/purchasing note (kept out of the screen): No expiry printed on the bag (looked at the Dec 17, 2026 training). Adults only (no pediatric sedation): keep, do not reorder
     notes: 'Pediatric size: not used (adults only)',
   },
   {
@@ -1087,6 +1086,19 @@ export const EMERGENCY_INVENTORY: ReadonlyArray<InventoryItem> = [
     // Arrived 2026-11-12 (Young order 2000018004).
   },
   {
+    // The NPA, LMA and King pages each say to lubricate it before it goes in.
+    id: 'lubricating-jelly',
+    drug: 'SionBiotext Sterile Lubricating Jelly',
+    description: 'Tube, 113 g (4 oz) — for the NPA, LMA and King',
+    lot: '',
+    ndc: '',
+    quantity: 1,
+    expiresOn: '2027-06-22',
+    category: 'equipment',
+    protocolIds: ['npa', 'lma', 'king_lt'],
+    // Owner/purchasing note (kept out of the screen): On hand (photos of the box, 2026-12-09). The expiry is read from the seller's sticker on the box ("Exp: 06-22-2027"); the maker's own lot label sits under that sticker, so the lot is not on file
+  },
+  {
     id: 'o2-cylinder',
     drug: 'Oxygen Cylinder (portable)',
     description: 'Positive-pressure O₂ backup',
@@ -1096,8 +1108,8 @@ export const EMERGENCY_INVENTORY: ReadonlyArray<InventoryItem> = [
     expiresOn: '',
     category: 'equipment',
     noExpiry: true,
-    // Owner/purchasing note (kept out of the screen): Checked full Nov 2026; hydro-test stamp not yet read
-    notes: 'Checked full Nov 2026',
+    // Owner/purchasing note (kept out of the screen): Cylinders are exchanged often, so the hydro-test date is not tracked (owner, Dec 2026). Checked full at the Dec 17, 2026 training
+    notes: 'Must read full. Check the gauge once a month',
   },
   {
     id: 'laryngoscope',
